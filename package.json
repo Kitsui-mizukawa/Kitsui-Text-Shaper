@@ -1,0 +1,16 @@
+{
+  "name": "kitsu-text-shaper",
+  "version": "1.0.0",
+  "description": "Kitsu Text Shaper — Photoshop CEP extension (Psacs-kp v3 text reshaping)",
+  "author": "Kitsui",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.js",
+    "build:dev": "node build.js --no-min",
+    "host": "node build.js --host-only",
+    "clean": "node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true})\""
+  },
+  "devDependencies": {
+    "terser": "^5.31.0"
+  }
+}

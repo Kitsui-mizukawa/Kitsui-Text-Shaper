@@ -1,0 +1,71 @@
+============================================================
+  KITSU TEXT SHAPER - Photoshop CEP Extension
+  Installation Guide  /  Panduan Instalasi
+============================================================
+
+
+------------------------------------------------------------
+  ENGLISH
+------------------------------------------------------------
+
+REQUIREMENTS
+  - Adobe Photoshop CC 2015 or newer (CEP 6+).
+
+STEP 1 - Allow unsigned extensions (install TypeR first)
+  This extension is not signed, so Photoshop must be allowed to load
+  unsigned extensions. The easiest way is to install TypeR / TyperTools
+  (a free Photoshop lettering extension) using ITS OWN installer - that
+  installer turns on the setting that lets unsigned extensions run.
+
+  Just run TypeR's installer once (e.g. install_win.cmd / install.ps1 on
+  Windows, install_mac.sh on macOS) and let it finish. You can keep TypeR
+  installed or remove it afterwards.
+
+Skip STEP 1 if you already instaled it.
+
+STEP 2 - Copy the folder
+  Copy the whole "kitsu.textshaper" folder into the CEP extensions folder:
+
+      %APPDATA%\Adobe\CEP\extensions\
+      (C:\Users\Kitsui\AppData\Roaming\Adobe\CEP\extensions) for example
+
+STEP 3 - Open it
+  - Fully close and reopen Photoshop.
+  - Menu: Window > Extensions > Kitsu Text Shaper.
+
+UPDATING
+  - Delete the old "kitsu.textshaper" folder and copy the new one in its
+    place, then restart Photoshop.
+
+
+
+------------------------------------------------------------
+  BAHASA INDONESIA
+------------------------------------------------------------
+
+SYARAT
+  - Adobe Photoshop CC 2015 atau lebih baru (CEP 6+).
+
+LANGKAH 1 - Izinkan extension unsigned (install TypeR dulu)
+  Extension ini belum disertifikasi (unsigned), jadi Photoshop harus
+  diizinkan memuat extension unsigned. Cara termudah: install TypeR /
+  TyperTools (extension lettering Photoshop gratis) memakai INSTALLER
+  BAWAANNYA - installer itu menyalakan pengaturan yang membuat extension
+  unsigned bisa berjalan.
+
+  Cukup jalankan installer TypeR sekali (mis. install_win.cmd / install.ps1
+  di Windows, install_mac.sh di macOS) sampai selesai. Setelah itu TypeR
+  boleh tetap terpasang atau dihapus.
+
+Sipikip LANGKAH 1 kalo udah pernah install.
+
+LANGKAH 2 - Salin foldernya
+  Salin seluruh folder "kitsu.textshaper" ke folder CEP extensions:
+
+      %APPDATA%\Adobe\CEP\extensions\
+      (C:\Users\Kitsui\AppData\Roaming\Adobe\CEP\extensions) contoh
+
+LANGKAH 3 - Buka
+  - Tutup lalu buka kembali Photoshop.
+  - Menu: Window > Extensions > Kitsu Text Shaper.
+

@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kitsu Text Shaper</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="theme-dark">
+  <div id="panel">
+    <div class="row-head">
+      <span class="title">Kitsu Text Shaper</span>
+      <span id="status" class="status">Make a selection, then Scan.</span>
+    </div>
+
+    <!-- ===================== MAIN VIEW ===================== -->
+    <div id="view-main">
+      <label class="lbl">Layer text (auto)</label>
+      <textarea id="input-text" rows="3" placeholder="Scan a text layer…"></textarea>
+
+      <label class="lbl">Shape</label>
+      <div id="shape-btns" class="seg">
+        <button type="button" data-shape="sine">Sine</button>
+        <button type="button" data-shape="ellipse">Ellipse</button>
+        <button type="button" data-shape="diamond">Diamond</button>
+      </div>
+
+      <div class="ctrl">
+        <label>Bubble W</label>
+        <input type="range" id="input-selw" min="80" max="1000" value="320">
+        <span class="val" id="selw-val">320</span>
+      </div>
+      <div class="ctrl">
+        <label>Bubble H</label>
+        <input type="range" id="input-selh" min="80" max="1000" value="280">
+        <span class="val" id="selh-val">280</span>
+      </div>
+      <div class="ctrl" title="How gently lines taper at the top and bottom of the bubble. Higher = softer, fuller edges.">
+        <label>Edge Softness</label>
+        <input type="range" class="cslider" data-const="softenExp" data-mult="100" min="20" max="120" value="60">
+        <span class="val">0.60</span>
+      </div>
+
+      <div id="stage"></div>
+      <div class="legend">
+        <span class="sw sw-yellow"></span> selection size
+        <span class="sw sw-green"></span> new text bounds
+      </div>
+      <div id="metrics" class="metrics"></div>
+
+      <button id="btn-main" class="cta is-scan">Scan selection</button>
+      <button id="btn-cancel" class="cta is-cancel">Cancel</button>
+
+      <div class="row-tools">
+        <button id="btn-recenter" class="ghost">Recenter</button>
+        <div class="resize-grp">
+          <span class="resize-lbl">Resize</span>
+          <button id="btn-resize-down" class="ghost">−</button>
+          <button id="btn-resize-up" class="ghost">+</button>
+        </div>
+      </div>
+
+      <details class="adv">
+        <summary>Result (\r-separated)</summary>
+        <textarea id="copy-output" rows="3" readonly></textarea>
+        <button id="btn-render" class="ghost small">Re-render</button>
+      </details>
+    </div>
+
+    <!-- ===================== SETTINGS VIEW ===================== -->
+    <div id="view-settings" hidden>
+      <div class="settings-head">
+        <button id="btn-back" class="ghost small">← Back</button>
+        <span class="settings-title">Shaping Settings</span>
+      </div>
+
+      <div class="ctrl" title="How gently lines taper at the top and bottom of the bubble. Higher = softer, fuller edges.">
+        <label>Edge Softness</label>
+        <input type="range" class="cslider" data-const="softenExp" data-mult="100" min="20" max="120" value="60">
+        <span class="val">0.60</span></div>
+      <div class="ctrl" title="Minimum width of the first and last lines, relative to the widest line.">
+        <label>Min Edge Width</label>
+        <input type="range" class="cslider" data-const="floor" data-mult="100" min="0" max="50" value="15">
+        <span class="val">0.15</span></div>
+      <div class="ctrl" title="Preference for breaking lines right after punctuation ( . , ! ? ; : ).">
+        <label>Break at Punct.</label>
+        <input type="range" class="cslider" data-const="punctBonus" data-mult="1000" min="0" max="20" value="2">
+        <span class="val">0.020</span></div>
+      <div class="ctrl" title="How much line-to-line width wobble is ignored before it gets penalized.">
+        <label>Bump Tolerance</label>
+        <input type="range" class="cslider" data-const="monoSlack" data-mult="100" min="0" max="30" value="8">
+        <span class="val">0.08</span></div>
+      <div class="ctrl" title="How strongly uneven, bumpy line shapes are avoided. Higher = smoother silhouette.">
+        <label>Smoothness</label>
+        <input type="range" class="cslider" data-const="monoWeight" data-mult="10" min="0" max="120" value="40">
+        <span class="val">4.0</span></div>
+      <div class="ctrl" title="Preferred number of lines based on bubble shape. Lower = fewer, longer lines.">
+        <label>Line-Count Bias</label>
+        <input type="range" class="cslider" data-const="aspectBias" data-mult="100" min="40" max="160" value="80">
+        <span class="val">0.80</span></div>
+      <div class="ctrl" title="How strongly the preferred line count is enforced.">
+        <label>Line-Count Force</label>
+        <input type="range" class="cslider" data-const="aspectWeight" data-mult="100" min="0" max="100" value="20">
+        <span class="val">0.20</span></div>
+      <div class="ctrl" title="Vertical space between lines (line height multiplier).">
+        <label>Line Spacing</label>
+        <input type="range" class="cslider" data-const="leading" data-mult="100" min="80" max="220" value="140">
+        <span class="val">1.40</span></div>
+      <div class="ctrl" title="Minimum number of letters allowed on the first or last line.">
+        <label>Min Edge Letters</label>
+        <input type="range" class="cslider" data-const="edgeMin" data-mult="1" min="0" max="8" value="3">
+        <span class="val">3</span></div>
+      <div class="ctrl" title="Fewest words allowed on a single line.">
+        <label>Min Words / Line</label>
+        <input type="range" class="cslider" data-const="minWords" data-mult="1" min="1" max="4" value="2">
+        <span class="val">2</span></div>
+      <div class="ctrl" title="Average character width used to estimate text size (fitting calibration).">
+        <label>Character Width</label>
+        <input type="range" class="cslider" data-const="charWidthFactor" data-mult="100" min="30" max="90" value="55">
+        <span class="val">0.55</span></div>
+
+      <hr class="sep">
+
+      <div class="ctrl"><label>Resize step</label>
+        <input type="range" id="resize-step" min="1" max="30" value="2">
+        <span class="val" id="resize-step-val">2 px</span></div>
+
+      <div class="ctrl" title="Remove the bubble tail before recentering (morphological open). 0 = off.">
+        <label>Remove tail</label>
+        <input type="range" id="remove-tail" min="0" max="30" value="8">
+        <span class="val" id="remove-tail-val">8 px</span></div>
+
+      <label class="chk"><input type="checkbox" id="set-selbounds" checked> Take box size from selection</label>
+      <label class="chk"><input type="checkbox" id="set-live" checked> Live preview</label>
+      <label class="chk"><input type="checkbox" id="set-resize" checked> Resize box on paste</label>
+
+      <button id="btn-reset" class="ghost" style="width:100%;margin-top:10px;">Reset to defaults</button>
+    </div>
+
+    <!-- ===================== QC VIEW ===================== -->
+    <div id="view-qc" hidden>
+      <div class="settings-head">
+        <button id="qc-back" class="ghost small">← Back</button>
+        <span class="settings-title">Quality Control</span>
+        <button id="qc-clear" class="ghost small" style="margin-left:auto">Clear</button>
+      </div>
+
+      <label class="lbl">Translation script (with prefixes)</label>
+      <textarea id="qc-input" rows="6" placeholder="[]: First bubble line&#10;&quot;&quot;: Second bubble line&#10;…"></textarea>
+
+      <label class="lbl">Bubble prefixes (space / comma separated)</label>
+      <input type="text" id="qc-prefixes" placeholder="[]: &quot;&quot;: //">
+
+      <div class="ctrl">
+        <label>Typo thr.</label>
+        <input type="range" id="qc-threshold" min="50" max="99" value="85">
+        <span class="val" id="qc-threshold-val">0.85</span>
+      </div>
+
+      <label class="chk"><input type="checkbox" id="qc-batch"> Scan all open documents</label>
+
+      <button id="qc-scan" class="cta is-scan">Scan</button>
+
+      <div id="qc-summary" class="metrics"></div>
+
+      <label class="lbl">Lines</label>
+      <div id="qc-results" class="qc-list"></div>
+
+      <label class="lbl">Problems</label>
+      <div id="qc-problems" class="qc-list qc-problems"></div>
+    </div>
+  </div>
+
+  <script src="js/CSInterface.js"></script>
+  <script src="js/shaper.js"></script>
+  <script src="js/preview.js"></script>
+  <script src="js/qc.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

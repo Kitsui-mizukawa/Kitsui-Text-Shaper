@@ -1,0 +1,514 @@
+/* ============================================================
+ * Kitsu Text Shaper — kode host (SUMBER, editable).
+ * File ini DIGABUNG dgn jam libs menjadi host/host.jsx (yang dimuat CEP).
+ * Regenerasi host.jsx: jalankan host/build-host.sh (atau cat manual).
+ * Jangan pakai #include di CEP ScriptPath — tidak reliable; pakai konkatenasi.
+ * ============================================================ */
+
+/* globals app, documents, activeDocument, LayerKind, DialogModes,
+   ActionReference, ActionDescriptor, executeAction, executeActionGet,
+   stringIDToTypeID, jamText, jamJSON */
+
+var charID = {
+  Bottom: 1114926957,     // 'Btom'
+  Channel: 1130917484,    // 'Chnl'
+  Document: 1147366766,   // 'Dcmn'
+  FrameSelect: 1718838636,// 'fsel'
+  Horizontal: 1215461998, // 'Hrzn'
+  Layer: 1283027488,      // 'Lyr '
+  Left: 1281713780,       // 'Left'
+  Move: 1836021349,       // 'move'
+  None: 1315925605,       // 'None'
+  Null: 1853189228,       // 'null'
+  Offset: 1332114292,     // 'Ofst'
+  Ordinal: 1332896878,    // 'Ordn'
+  PixelUnit: 592476268,   // '#Pxl'
+  Point: 1349415968,      // 'Pnt '
+  Property: 1349677170,   // 'Prpr'
+  Right: 1382508660,      // 'Rght'
+  Set: 1936028772,        // 'setd'
+  Target: 1416783732,     // 'Trgt'
+  Text: 1417180192,       // 'Txt '
+  TextLayer: 1417170034,  // 'TxLr'
+  TextShapeType: 1413830740, // 'TEXT'
+  To: 1411391520,         // 'T   '
+  Top: 1416589344,        // 'Top '
+  Vertical: 1450341475    // 'Vrtc'
+};
+
+var _hostState = {
+  shaped: { data: null, result: "" }
+};
+
+function _createCurrent(target, id) {
+  var reference = new ActionReference();
+  if (id > 0) reference.putProperty(charID.Property, id);
+  reference.putEnumerated(target, charID.Ordinal, charID.Target);
+  return reference;
+}
+
+function _getCurrent(target, id) {
+  return executeActionGet(_createCurrent(target, id));
+}
+
+function _getBoundsFromDescriptor(bounds) {
+  var top = bounds.getInteger(charID.Top);
+  var left = bounds.getInteger(charID.Left);
+  var right = bounds.getInteger(charID.Right);
+  var bottom = bounds.getInteger(charID.Bottom);
+  return {
+    top: top, left: left, right: right, bottom: bottom,
+    width: right - left, height: bottom - top,
+    xMid: (left + right) / 2, yMid: (top + bottom) / 2
+  };
+}
+
+function _getCurrentTextLayerBounds() {
+  var boundsTypeId = stringIDToTypeID("bounds");
+  var bounds = _getCurrent(charID.Layer, boundsTypeId).getObjectValue(boundsTypeId);
+  return _getBoundsFromDescriptor(bounds);
+}
+
+function _layerIsTextLayer() {
+  var layer = _getCurrent(charID.Layer, charID.Text);
+  return layer.hasKey(charID.Text);
+}
+
+function _textLayerIsPointText() {
+  var textKey = _getCurrent(charID.Layer, charID.Text).getObjectValue(charID.Text);
+  var textType = textKey.getList(stringIDToTypeID("textShape")).getObjectValue(0).getEnumerationValue(charID.TextShapeType);
+  return textType === charID.Point;
+}
+
+function _moveLayer(offsetX, offsetY) {
+  if (!offsetX && !offsetY) return;
+  var amount = new ActionDescriptor();
+  amount.putUnitDouble(charID.Horizontal, charID.PixelUnit, offsetX);
+  amount.putUnitDouble(charID.Vertical, charID.PixelUnit, offsetY);
+  var target = new ActionDescriptor();
+  target.putReference(charID.Null, _createCurrent(charID.Layer));
+  target.putObject(charID.To, charID.Offset, amount);
+  executeAction(charID.Move, target, DialogModes.NO);
+}
+
+function _getCurrentSelectionBounds() {
+  var doc = _getCurrent(charID.Document, charID.FrameSelect);
+  if (doc.hasKey(charID.FrameSelect)) {
+    return _getBoundsFromDescriptor(doc.getObjectValue(charID.FrameSelect));
+  }
+  return null;
+}
+
+// Hapus ekor balon: morphological opening (contract->expand) pada selection,
+// lalu baca ulang bounds. Bila morfologi mengikis terlalu banyak -> bounds asli.
+function _removeTailFromSelection(sel, px) {
+  if (!px || px <= 0) return sel;
+  var ou = app.preferences.rulerUnits;
+  try {
+    app.preferences.rulerUnits = Units.PIXELS;
+    var s = app.activeDocument.selection;
+    s.contract(new UnitValue(px, "px"));
+    s.expand(new UnitValue(px, "px"));
+    app.preferences.rulerUnits = ou;
+    var cleaned = _getCurrentSelectionBounds();
+    if (!cleaned) return sel;
+    var cw = cleaned.width, ch = cleaned.height, ow = sel.width, oh = sel.height;
+    // Sanity: morfologi mengikis >70% luas (balon tipis/kecil) -> bounds asli.
+    if (cw < 2 || ch < 2 || (cw * ch) < 0.3 * (ow * oh)) return sel;
+    return cleaned;
+  } catch (e) {
+    app.preferences.rulerUnits = ou; // contract gagal (selection kecil/kosong)
+    return sel;
+  }
+}
+
+function _deselect() {
+  var ref = new ActionReference();
+  ref.putProperty(charID.Channel, charID.FrameSelect);
+  var d = new ActionDescriptor();
+  d.putReference(charID.Null, ref);
+  d.putEnumerated(charID.To, charID.Ordinal, charID.None);
+  executeAction(charID.Set, d, DialogModes.NO);
+}
+
+// Buat JSON error tanpa bergantung jamJSON (dipakai di catch).
+function _errJson(code, msg) {
+  var m = (msg == null) ? "" : String(msg);
+  m = m.replace(/\\/g, " ").replace(/"/g, "'").replace(/[\r\n]+/g, " ");
+  return '{"error":"' + code + '","message":"' + m + '"}';
+}
+
+/* =================== diagnostik =================== */
+// Verifikasi host termuat + jam tersedia. Panggil dari panel saat init.
+function tsPing() {
+  return "pong jamText=" + (typeof jamText) + " jamJSON=" + (typeof jamJSON);
+}
+
+/* =================== public: read =================== */
+
+function getActiveTextLayerInfo() {
+  try {
+    if (!documents.length) return jamJSON.stringify({ error: "doc" });
+    if (activeDocument.activeLayer.kind != LayerKind.TEXT) {
+      return jamJSON.stringify({ error: "layer" });
+    }
+
+    var textParams = jamText.getLayerText();
+    var lt = textParams.layerText || {};
+    var text = lt.textKey || "";
+
+    var fontSize = 20;
+    try {
+      fontSize = lt.textStyleRange[0].textStyle.size;
+      if (typeof fontSize !== "number") fontSize = 20;
+    } catch (e2) {}
+
+    var bounds = _getCurrentTextLayerBounds();
+    var isPoint = true;
+    try { isPoint = _textLayerIsPointText(); } catch (e3) {}
+
+    var layerId = 0;
+    try { layerId = activeDocument.activeLayer.id; } catch (e4) {}
+
+    return jamJSON.stringify({
+      text: text,
+      fontSize: fontSize,
+      unit: textParams.typeUnit || "",
+      bounds: { width: bounds.width, height: bounds.height },
+      isPoint: isPoint,
+      layerId: layerId
+    });
+  } catch (e) {
+    return _errJson("exception", e && e.message ? e.message : e);
+  }
+}
+
+// Cari layer teks dgn overlap terbesar terhadap `sel`. Asumsi rulerUnits = PIXELS.
+// Return { layer, bounds } (layer=null bila tak ada). Di-share scan & recenter.
+function _findBestTextLayerInSelection(doc, sel) {
+  var best = null, bestOverlap = 0, bestBounds = null;
+  function visit(layers) {
+    for (var i = 0; i < layers.length; i++) {
+      var ly = layers[i];
+      if (ly.typename === "LayerSet") { visit(ly.layers); continue; }
+      if (ly.kind !== LayerKind.TEXT) continue;
+      var b = ly.bounds;
+      var l = b[0].value, t = b[1].value, r = b[2].value, bo = b[3].value;
+      var ox = Math.min(r, sel.right) - Math.max(l, sel.left);
+      var oy = Math.min(bo, sel.bottom) - Math.max(t, sel.top);
+      if (ox <= 0 || oy <= 0) continue;
+      var ov = ox * oy;
+      if (ov > bestOverlap) { bestOverlap = ov; best = ly; bestBounds = { width: r - l, height: bo - t }; }
+    }
+  }
+  visit(doc.layers);
+  return { layer: best, bounds: bestBounds };
+}
+
+// Pindai: cari layer teks yang overlap dgn selection aktif (overlap terbesar),
+// jadikan layer aktif, lalu kembalikan teks + aspek SELECTION (bubble) untuk shaping.
+function scanTextLayerInSelection() {
+  var oldUnits = null;
+  try {
+    if (!documents.length) return jamJSON.stringify({ error: "doc" });
+    var sel = _getCurrentSelectionBounds();
+    if (!sel) return jamJSON.stringify({ error: "noSelection" });
+
+    var doc = app.activeDocument;
+    oldUnits = app.preferences.rulerUnits;
+    app.preferences.rulerUnits = Units.PIXELS;
+
+    var found = _findBestTextLayerInSelection(doc, sel);
+    var best = found.layer, bestBounds = found.bounds;
+
+    app.preferences.rulerUnits = oldUnits; oldUnits = null;
+
+    if (!best) return jamJSON.stringify({ error: "noTextLayer" });
+    doc.activeLayer = best;
+
+    var textParams = jamText.getLayerText();
+    var lt = textParams.layerText || {};
+    var fontSize = 20;
+    try {
+      fontSize = lt.textStyleRange[0].textStyle.size;
+      if (typeof fontSize !== "number") fontSize = 20;
+    } catch (eFs) {}
+    var isPoint = true;
+    try { isPoint = _textLayerIsPointText(); } catch (eP) {}
+    var layerId = 0;
+    try { layerId = best.id; } catch (eId) {}
+
+    return jamJSON.stringify({
+      text: lt.textKey || "",
+      fontSize: fontSize,
+      unit: textParams.typeUnit || "",
+      selBounds: { width: sel.width, height: sel.height },     // aspek dari SELECTION (bubble)
+      layerBounds: bestBounds || { width: sel.width, height: sel.height }, // aspek dari bounds layer teks
+      isPoint: isPoint,
+      layerId: layerId
+    });
+  } catch (e) {
+    if (oldUnits !== null) { try { app.preferences.rulerUnits = oldUnits; } catch (eU) {} }
+    return _errJson("exception", e && e.message ? e.message : e);
+  }
+}
+
+// QC: panen string SEMUA layer teks (dok aktif, atau semua dok bila batch).
+// Read-only — TIDAK mengubah activeLayer dan TIDAK membuat history state.
+function getAllTextContents(batch) {
+  try {
+    if (!documents.length) return jamJSON.stringify({ error: "doc" });
+
+    function collect(layers, out) {
+      for (var i = 0; i < layers.length; i++) {
+        var ly = layers[i];
+        if (ly.typename === "LayerSet") { collect(ly.layers, out); continue; }
+        if (ly.kind !== LayerKind.TEXT) continue;
+        try {
+          var t = ly.textItem.contents;
+          if (t != null && String(t).length) out.push(String(t));
+        } catch (eC) { /* layer teks tak terbaca — lewati */ }
+      }
+    }
+
+    var list = batch ? app.documents : [app.activeDocument];
+    var docs = [];
+    for (var d = 0; d < list.length; d++) {
+      var doc = list[d];
+      var texts = [];
+      try { collect(doc.layers, texts); } catch (eD) {}
+      // Fallback: dok non-aktif kadang tak terbaca via DOM → aktifkan, baca, pulihkan.
+      if (batch && texts.length === 0) {
+        var prev = null;
+        try { prev = app.activeDocument; } catch (eP) {}
+        try {
+          app.activeDocument = doc;
+          collect(doc.layers, texts);
+        } catch (eA) {}
+        if (prev) { try { app.activeDocument = prev; } catch (eR) {} }
+      }
+      var name = "";
+      try { name = doc.name; } catch (eN) {}
+      docs.push({ name: name, texts: texts });
+    }
+
+    return jamJSON.stringify({ docs: docs });
+  } catch (e) {
+    return _errJson("exception", e && e.message ? e.message : e);
+  }
+}
+
+/* =================== public: write =================== */
+
+// Recenter (ala TypeR align): deteksi layer teks di dalam selection (overlap
+// terbesar, seperti scan), jadikan aktif, align ke tengah selection, hapus
+// selection. Mengembalikan JSON SAMA BENTUK scanTextLayerInSelection supaya panel
+// bisa langsung mengisi buffer & paste. Hasil ditaruh di _hostState.recenter.result.
+function _doRecenter() {
+  var st = _hostState.recenter; st.result = "";
+  if (!documents.length) { st.result = _errJson("doc"); return; }
+  var doc = app.activeDocument;
+  var sel = _getCurrentSelectionBounds();
+  if (!sel) { st.result = _errJson("noSelection"); return; }
+  sel = _removeTailFromSelection(sel, st.tailPx);   // ekor dibuang sebelum center
+  try {
+    var layer = null, layerBounds = null;
+
+    // FAST-PATH: layer aktif sudah teks & overlap selection → pakai langsung,
+    // TANPA traversal DOM seluruh pohon layer (bottleneck di halaman padat).
+    if (_layerIsTextLayer()) {
+      var ab = _getCurrentTextLayerBounds();
+      var ox = Math.min(ab.right, sel.right) - Math.max(ab.left, sel.left);
+      var oy = Math.min(ab.bottom, sel.bottom) - Math.max(ab.top, sel.top);
+      if (ox > 0 && oy > 0) {
+        layer = doc.activeLayer;
+        layerBounds = { width: ab.width, height: ab.height };
+      }
+    }
+
+    // SLOW-PATH: cari layer teks overlap terbesar (DOM bounds → butuh rulerUnits px).
+    if (!layer) {
+      var ou = app.preferences.rulerUnits;
+      app.preferences.rulerUnits = Units.PIXELS;
+      var found = _findBestTextLayerInSelection(doc, sel);
+      app.preferences.rulerUnits = ou;
+      if (!found.layer) { st.result = _errJson("noTextLayer"); return; }
+      doc.activeLayer = found.layer;
+      layer = found.layer;
+      layerBounds = found.bounds;
+    }
+
+    // Align ke tengah selection + hapus selection.
+    var lb = _getCurrentTextLayerBounds();
+    _moveLayer(sel.xMid - lb.xMid, sel.yMid - lb.yMid);
+    _deselect();
+
+    // Info scan untuk panel (1 baca deskriptor).
+    var textParams = jamText.getLayerText();
+    var lt = textParams.layerText || {};
+    var fontSize = 20;
+    try { fontSize = lt.textStyleRange[0].textStyle.size; if (typeof fontSize !== "number") fontSize = 20; } catch (eFs) {}
+    var isPoint = true;
+    try { isPoint = _textLayerIsPointText(); } catch (eP) {}
+    var layerId = 0;
+    try { layerId = layer.id; } catch (eId) {}
+
+    st.result = jamJSON.stringify({
+      text: lt.textKey || "",
+      fontSize: fontSize,
+      unit: textParams.typeUnit || "",
+      selBounds: { width: sel.width, height: sel.height },
+      layerBounds: layerBounds || { width: sel.width, height: sel.height },
+      isPoint: isPoint,
+      layerId: layerId
+    });
+  } catch (e) {
+    st.result = _errJson("exception", e && e.message ? e.message : e);
+  }
+}
+
+function recenterToSelection(tailPx) {
+  try {
+    _hostState.recenter = { result: "", tailPx: (+tailPx || 0) };
+    app.activeDocument.suspendHistory("Kitsu Recenter", "_doRecenter()");
+    return _hostState.recenter.result;
+  } catch (e) {
+    return _errJson("exception", e && e.message ? e.message : e);
+  }
+}
+
+// Resize (ala auto typeset mode "transform"): scale layer teks aktif `delta` px
+// ukuran font EFEKTIF, pivot tengah (1 op, tanpa reflow/refit/toggle preference).
+// `st.result` = px efektif baru (string). Cepat: 1 baca deskriptor + 1 resize().
+function _doResizeFont() {
+  var st = _hostState.resizeFont; st.result = "";
+  if (!documents.length) { st.result = "doc"; return; }
+  try {
+    var doc = app.activeDocument;
+    var lt = null;
+    try { lt = jamText.getLayerText().layerText; } catch (eG) {}
+    if (!lt) { st.result = "layer"; return; }
+
+    var sizePt = 16;
+    try { var sp = lt.textStyleRange[0].textStyle.size; if (sp > 0) sizePt = sp; } catch (eS) {}
+    var sy = 1;
+    try {
+      var tr = lt.transform;
+      if (tr) {
+        var ayv = Math.sqrt((tr.xy || 0) * (tr.xy || 0) + (tr.yy || 0) * (tr.yy || 0));
+        if (ayv > 0.01) sy = ayv;
+      }
+    } catch (eT) {}
+    var res = 72; try { res = doc.resolution; } catch (eR) {}
+    var effPx = sizePt * sy * res / 72;
+    if (!(effPx > 0)) { st.result = "exception: bad font size"; return; }
+    var target = effPx + st.delta;
+    if (target < 1) target = 1; // jangan ke 0/negatif
+    var pct = target / effPx * 100;
+    doc.activeLayer.resize(pct, pct, AnchorPosition.MIDDLECENTER); // pivot tengah → posisi tetap
+    st.result = String(Math.round(target));
+  } catch (e) {
+    st.result = "exception: " + (e && e.message ? e.message : e);
+  }
+}
+
+function resizeFontByPx(delta) {
+  try {
+    _hostState.resizeFont = { delta: delta, result: "" };
+    app.activeDocument.suspendHistory("Kitsu Resize Text", "_doResizeFont()");
+    return _hostState.resizeFont.result;
+  } catch (e) {
+    return "exception: " + (e && e.message ? e.message : e);
+  }
+}
+
+// Tempel teks ber-\r ke layer teks aktif. Pakai DOM textItem.contents: ini HANYA
+// mengganti string, sehingga ukuran font, warna, dan TRANSFORM layer (skala
+// free-transform) DIPERTAHANKAN apa adanya. Rebuild text-engine via setLayerText
+// dulu mereset transform → teks kembali ke ukuran dasar (bug "font jadi 31px").
+function _applyShapedText() {
+  var state = _hostState.shaped;
+  state.result = "";
+  if (!documents.length) { state.result = "doc"; return; }
+  if (!_layerIsTextLayer()) { state.result = "layer"; return; }
+  try { _deselect(); } catch (eDes) {}
+
+  var data = state.data || {};
+  var text = String(data.text || "").replace(/\r\n/g, "\r").replace(/\n/g, "\r");
+  var resize = data.resizeOnPaste !== false;
+
+  var lineCount = 1;
+  var crs = text.match(/\r/g); if (crs) lineCount = crs.length + 1;
+
+  var ti = app.activeDocument.activeLayer.textItem;
+  var isPara = false;
+  try { isPara = (ti.kind == TextType.PARAGRAPHTEXT); } catch (eK) {}
+
+  // Tinggi minimal konten (LOKAL px) dari ukuran font dasar × jumlah baris —
+  // jaminan anti-terpotong walau pembacaan skala transform meleset.
+  var res = 72; try { res = app.activeDocument.resolution; } catch (eR) {}
+  var sizePx = 16;
+  try { var sp = parseFloat(ti.size); if (sp > 0) sizePx = sp * res / 72; } catch (eS) {}
+  var lineFloorPx = lineCount * sizePx * 1.7;
+
+  var oldBounds = _getCurrentTextLayerBounds();
+  var ou = app.preferences.rulerUnits;
+  app.preferences.rulerUnits = Units.PIXELS;
+  try {
+    // Pre-grow KEDUA dimensi (paragraph) supaya saat set contents teks tertata
+    // penuh tanpa soft-wrap horizontal / terpotong vertikal sebelum diukur.
+    if (isPara && resize) {
+      var cw = ti.width;
+      cw = (cw != null && cw.value != null) ? cw.value : parseFloat(cw);
+      if (cw > 0) ti.width = cw * 4;
+      ti.height = lineFloorPx * 2 + 200;
+    }
+    ti.contents = text; // ganti HANYA string → size/font/transform layer utuh
+
+    // Fit box ke konten ter-render (KEDUA dimensi). Skala transform (jika ada di
+    // textKey) dipakai mengubah doc-px → ruang box. Floor tinggi cegah terpotong.
+    if (isPara && resize) {
+      var sx = 1, sy = 1;
+      try {
+        var tr = jamText.getLayerText().layerText.transform;
+        if (tr) {
+          var axv = Math.sqrt((tr.xx || 0) * (tr.xx || 0) + (tr.yx || 0) * (tr.yx || 0));
+          var ayv = Math.sqrt((tr.xy || 0) * (tr.xy || 0) + (tr.yy || 0) * (tr.yy || 0));
+          if (axv > 0.01) sx = axv;
+          if (ayv > 0.01) sy = ayv;
+        }
+      } catch (eT) {}
+      var ink = _getCurrentTextLayerBounds(); // doc px (post-transform)
+      var fitW = ink.width / sx * 1.08 + 12;
+      var fitH = ink.height / sy * 1.05 + 12;
+      if (fitH < lineFloorPx + 12) fitH = lineFloorPx + 12; // jaminan anti-terpotong
+      ti.width = fitW;
+      ti.height = fitH;
+    }
+  } catch (eSet) {
+    app.preferences.rulerUnits = ou;
+    state.result = "exception: " + (eSet && eSet.message ? eSet.message : eSet);
+    return;
+  }
+  app.preferences.rulerUnits = ou;
+
+  // Recenter ke posisi teks semula.
+  var nb = _getCurrentTextLayerBounds();
+  if (oldBounds.bottom) {
+    _moveLayer(oldBounds.xMid - nb.xMid, oldBounds.yMid - nb.yMid);
+  }
+
+  state.result = "";
+}
+
+function setShapedText(data) {
+  try {
+    var state = _hostState.shaped;
+    state.data = data;
+    state.result = "";
+    app.activeDocument.suspendHistory("Kitsu Text Shaper", "_applyShapedText()");
+    return state.result;
+  } catch (e) {
+    return "exception: " + (e && e.message ? e.message : e);
+  }
+}
